@@ -58,7 +58,7 @@ export default function App() {
     <main>
       <header>
         <h1>Load shifting planner</h1>
-        <p className="note">Demo with invented data and a simple rule, not a forecast.</p>
+        <p className="note">Demo with invented data, not a forecast.</p>
       </header>
 
       <section className="controls" aria-label="Machines and site cap">
