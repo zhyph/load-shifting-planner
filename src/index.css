@@ -71,3 +71,5 @@ button:disabled { background: #8b93a1; cursor: not-allowed; }
 details { margin-top: 16px; display: grid; gap: 10px; }
 summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 details > * + * { margin-top: 10px; }
+button.ghost { color: #0f4c81; background: transparent; border: 1px solid #0f4c81; }
+button.ghost:disabled { color: #8b93a1; border-color: #8b93a1; background: transparent; }

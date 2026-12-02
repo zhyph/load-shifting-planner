@@ -7,6 +7,8 @@ export interface Explanation {
   text: string;
   source: "llm" | "template";
   attempts: number;
+  /** Figures rejected on each failed attempt, in order. */
+  rejected: string[][];
   /** Why the LLM text was not used, or how it was verified. */
   note: string;
 }
@@ -74,10 +76,12 @@ const SYSTEM =
  */
 export async function explain(plan: SitePlan, ask: Ask): Promise<Explanation> {
   const source = facts(plan);
+  const rejected: string[][] = [];
   const fallback = (attempts: number, note: string): Explanation => ({
     text: templateExplanation(plan),
     source: "template",
     attempts,
+    rejected,
     note,
   });
   let feedback = "";
@@ -89,8 +93,9 @@ export async function explain(plan: SitePlan, ask: Ask): Promise<Explanation> {
       return fallback(attempt, `LLM call failed (${e instanceof Error ? e.message : "unknown error"}). Showing the built-in text.`);
     }
     const bad = ungrounded(text, source);
+    if (bad.length > 0) rejected.push(bad);
     if (bad.length === 0 && text.length <= 700) {
-      return { text, source: "llm", attempts: attempt, note: `Every number and time matched the plan (attempt ${attempt}).` };
+      return { text, source: "llm", attempts: attempt, rejected, note: `Every number and time matched the plan (attempt ${attempt}).` };
     }
     feedback =
       bad.length > 0

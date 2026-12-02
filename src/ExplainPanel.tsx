@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Explanation, explain, templateExplanation } from "./explain";
+import { type Ask, type Explanation, explain, templateExplanation } from "./explain";
 import type { Report } from "./guardrail";
 import { DEFAULT_MODEL, makeAsk, type Provider } from "./llm";
 import type { SitePlan } from "./site";
@@ -9,25 +9,30 @@ export function ExplainPanel({ plan, report }: { plan: SitePlan; report: Report 
   const [model, setModel] = useState(DEFAULT_MODEL.gemini);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ planKey: string; result: Explanation } | null>(null);
+  const [done, setDone] = useState<{ planKey: string; result: Explanation; label: string } | null>(null);
 
   const planKey = JSON.stringify([plan.machines, plan.hours, plan.capMw, plan.cost]);
   const result = done?.planKey === planKey ? done.result : null;
   const llm = result?.source === "llm" ? result : null;
 
-  async function run() {
+  async function run(ask: Ask, label: string) {
     setBusy(true);
-    const r = await explain(plan, makeAsk(provider, model.trim(), key.trim()));
-    setDone({ planKey, result: r });
+    setDone({ planKey, result: await explain(plan, ask), label });
     setBusy(false);
   }
+
+  // No key needed: the first answer invents a figure, the second is correct.
+  const simulate = () => {
+    let calls = 0;
+    return run(async () => (calls++ === 0 ? "Both machines move and you save 999 EUR." : templateExplanation(plan)), "a simulated model");
+  };
 
   return (
     <aside className="card why" aria-live="polite">
       <h2>Why this plan</h2>
       <p>{llm ? llm.text : templateExplanation(plan)}</p>
       <p className="muted small">
-        {llm ? `Written by ${model}. ${llm.note}` : "Built-in text, generated from the plan numbers."}
+        {llm ? `Written by ${done?.label === "a simulated model" ? done.label : model}. ${llm.rejected.map((r, i) => `Attempt ${i + 1} rejected, figures not in the plan: ${r.join(", ")}. `).join("")}${llm.note}` : "Built-in text, generated from the plan numbers."}
       </p>
       {result && !llm && <p className="error small">{result.note}</p>}
 
@@ -65,8 +70,11 @@ export function ExplainPanel({ plan, report }: { plan: SitePlan; report: Report 
           API key
           <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
-        <button type="button" onClick={run} disabled={busy || key.trim() === "" || model.trim() === ""}>
+        <button type="button" onClick={() => run(makeAsk(provider, model.trim(), key.trim()), model)} disabled={busy || key.trim() === "" || model.trim() === ""}>
           {busy ? "Writing..." : "Write with LLM"}
+        </button>
+        <button type="button" className="ghost" onClick={simulate} disabled={busy}>
+          Simulate a bad answer (no key)
         </button>
       </details>
     </aside>
