@@ -10,10 +10,15 @@ Stack: Vite, React, TypeScript (strict), Recharts, Vitest.
     npm test
     npm run dev
 
+## What it does
+
+Two flexible machines share a site peak cap. Each has a load, total run hours, a minimum block length and a finish-by hour. The planner finds the cheapest schedule that meets all of that, using dynamic programming over the 24 hours (exact, not a heuristic). Today's schedule starts both machines at 08:00, which breaks the cap, and the page shows that next to the plan.
+
+- `src/site.ts`: the planner. `src/planner.ts`: the single-machine reference it is tested against.
+- `src/guardrail.ts`: pre-flight check that re-derives a plan from the raw prices. The page withholds a plan that fails it.
+- `src/explain.ts`: optional LLM explanation. The model sees only the plan facts. Any number or time in its answer that is not in the facts is rejected, retried once, then replaced by the built-in text.
+- LLM key: bring your own (Gemini or OpenRouter free key). It stays in the tab's memory and goes only to the provider. A static site cannot hide a key, so none is bundled.
+
 ## How this was built
 
-Built in one Claude Code session from this brief: a 30-minute "Load shifting planner" demo (Vite, React, strict TypeScript, Recharts, Vitest), no LLM calls, no backend. Planner first as a pure function with 3 to 5 tests, tests green before any UI, then one screen with a chart, a plain-language "why" panel and two live inputs.
-
-One thing corrected after the first output: the first planner picked the earliest cheapest block even when it tied with the baseline. With flat prices it "moved" the run to 00:00 and reported a plan with zero saving. Fix: a tie with the baseline keeps the baseline (covered in the first planner test).
-
-Added after review feedback that the planner was too trivial: a finish-by deadline (with a test) and a pre-flight check (`src/guardrail.ts`). The check re-derives the plan from the raw prices and withholds it if it is not contiguous, misses the deadline, or its cost and saving do not re-add up.
+See [PROMPTS.md](PROMPTS.md) for the prompts and what was corrected after each.

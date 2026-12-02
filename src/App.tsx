@@ -1,73 +1,58 @@
-import { useMemo, useState } from "react";
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceArea,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { DEFAULT_LOAD_MW, DEFAULT_RUN_HOURS, PRICES } from "./data";
-import { checkPlan } from "./guardrail";
-import { type Plan, planRun } from "./planner";
+import { type ReactNode, useMemo, useState } from "react";
+import { COLORS, LoadChart, PriceChart } from "./Charts";
+import { ExplainPanel } from "./ExplainPanel";
+import { DEFAULT_CAP_MW, DEFAULT_MACHINES, PRICES } from "./data";
+import { eur } from "./format";
+import { checkSite, type Report } from "./guardrail";
+import { type Machine, planSite, type SitePlan } from "./site";
 
-const PLAN_COLOR = "#0b7a75";
-const BASE_COLOR = "#b45309";
+type Raw = { loadMw: string; runHours: string; minBlock: string; deadline: string };
+type Result = { plan: SitePlan; report: Report } | { error: string };
 
-// Step line: each price holds for its hour. Hour 24 repeats the last price to close the final step.
-const SERIES = [...PRICES, PRICES[PRICES.length - 1] ?? 0].map((price, hour) => ({ hour, price }));
+const toRaw = (m: Machine): Raw => ({ loadMw: String(m.loadMw), runHours: String(m.runHours), minBlock: String(m.minBlock), deadline: String(m.deadline) });
+const parse = (raw: string) => (raw.trim() === "" ? Number.NaN : Number(raw));
 
-const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
-const range = (start: number, len: number) => `${hh(start)}-${hh(start + len)}`;
-const eur = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
-const avg = new Intl.NumberFormat("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-type Result = { plan: Plan; problems: string[] } | { error: string };
-
-function parse(raw: string): number {
-  return raw.trim() === "" ? Number.NaN : Number(raw);
+function Field(props: { label: string; value: string; onChange: (v: string) => void; step?: number }) {
+  return (
+    <label>
+      {props.label}
+      <input type="number" inputMode="decimal" min={0} step={props.step ?? 1} value={props.value} onChange={(e) => props.onChange(e.target.value)} />
+    </label>
+  );
 }
 
-function explain(plan: Plan, loadMw: number): string[] {
-  const n = plan.hours.length;
-  const base = range(plan.baselineStartHour, n);
-  const cost = `Running ${loadMw} MW for ${n} h costs`;
-  if (plan.saving <= 0) {
-    return [
-      `The baseline window ${base} is already the cheapest ${n}-hour block, so the run stays there.`,
-      `Average price in that window is ${avg.format(plan.avgPrice)} EUR/MWh.`,
-      `${cost} ${eur.format(plan.cost)} EUR. Nothing to save.`,
-    ];
-  }
-  const pct = Math.round((plan.saving / plan.baselineCost) * 100);
-  return [
-    `Moved the run from ${base} to ${range(plan.startHour, n)}, the cheapest contiguous ${n}-hour block of the day.`,
-    `Average price falls from ${avg.format(plan.baselineAvgPrice)} to ${avg.format(plan.avgPrice)} EUR/MWh.`,
-    `${cost} ${eur.format(plan.cost)} EUR instead of ${eur.format(plan.baselineCost)} EUR, a saving of ${eur.format(plan.saving)} EUR (${pct}%).`,
-  ];
+function Stat({ label, children, tone }: { label: string; children: ReactNode; tone?: "ok" | "bad" }) {
+  return (
+    <div className={`stat ${tone ?? ""}`}>
+      <span className="stat-label">{label}</span>
+      {children}
+    </div>
+  );
 }
 
 export default function App() {
-  const [runRaw, setRunRaw] = useState(String(DEFAULT_RUN_HOURS));
-  const [loadRaw, setLoadRaw] = useState(String(DEFAULT_LOAD_MW));
-  const [deadlineRaw, setDeadlineRaw] = useState("24");
-  const runHours = parse(runRaw);
-  const loadMw = parse(loadRaw);
-  const deadline = parse(deadlineRaw);
+  const [raws, setRaws] = useState<Raw[]>(DEFAULT_MACHINES.map(toRaw));
+  const [capRaw, setCapRaw] = useState(String(DEFAULT_CAP_MW));
 
   const result = useMemo((): Result => {
     try {
-      const plan = planRun(PRICES, runHours, loadMw, deadline);
-      return { plan, problems: checkPlan(PRICES, plan, runHours, loadMw, deadline) };
+      const machines = DEFAULT_MACHINES.map((m, i) => ({
+        ...m,
+        loadMw: parse(raws[i]?.loadMw ?? ""),
+        runHours: parse(raws[i]?.runHours ?? ""),
+        minBlock: parse(raws[i]?.minBlock ?? ""),
+        deadline: parse(raws[i]?.deadline ?? ""),
+      }));
+      const plan = planSite(PRICES, machines, parse(capRaw));
+      return { plan, report: checkSite(PRICES, plan) };
     } catch (e) {
       return { error: e instanceof Error ? e.message : "Invalid input." };
     }
-  }, [runHours, loadMw, deadline]);
-  const plan = "plan" in result && result.problems.length === 0 ? result.plan : undefined;
-  const n = plan?.hours.length ?? 0;
+  }, [raws, capRaw]);
+
+  const set = (i: number, key: keyof Raw, v: string) => setRaws((rs) => rs.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
+  const ready = "plan" in result && result.report.failed.length === 0 ? result : null;
+  const plan = ready?.plan;
 
   return (
     <main>
@@ -76,160 +61,78 @@ export default function App() {
         <p className="note">Demo with invented data and a simple rule, not a forecast.</p>
       </header>
 
-      <section className="controls" aria-label="Machine settings">
-        <label>
-          Run hours
-          <input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={24}
-            step={1}
-            value={runRaw}
-            onChange={(e) => setRunRaw(e.target.value)}
-            aria-invalid={"error" in result}
-          />
-        </label>
-        <label>
-          Load (MW)
-          <input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step={0.5}
-            value={loadRaw}
-            onChange={(e) => setLoadRaw(e.target.value)}
-            aria-invalid={"error" in result}
-          />
-        </label>
-        <label>
-          Finish by (hour)
-          <input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={24}
-            step={1}
-            value={deadlineRaw}
-            onChange={(e) => setDeadlineRaw(e.target.value)}
-            aria-invalid={"error" in result}
-          />
-        </label>
-        {"error" in result && (
-          <p className="error" role="alert">
-            {result.error}
-          </p>
-        )}
+      <section className="controls" aria-label="Machines and site cap">
+        {DEFAULT_MACHINES.map((m, i) => (
+          <fieldset key={m.name} className="card machine" style={{ borderTopColor: COLORS[i] }}>
+            <legend>{m.name}</legend>
+            <Field label="Load (MW)" step={0.5} value={raws[i]?.loadMw ?? ""} onChange={(v) => set(i, "loadMw", v)} />
+            <Field label="Run hours" value={raws[i]?.runHours ?? ""} onChange={(v) => set(i, "runHours", v)} />
+            <Field label="Min block (h)" value={raws[i]?.minBlock ?? ""} onChange={(v) => set(i, "minBlock", v)} />
+            <Field label="Finish by (hour)" value={raws[i]?.deadline ?? ""} onChange={(v) => set(i, "deadline", v)} />
+          </fieldset>
+        ))}
+        <fieldset className="card machine cap">
+          <legend>Site</legend>
+          <Field label="Peak cap (MW)" step={0.5} value={capRaw} onChange={setCapRaw} />
+          <p className="muted small">Total load of all machines may not exceed this in any hour.</p>
+        </fieldset>
       </section>
 
-      <div className="grid">
-        <section className="card" aria-label="Hourly prices">
-          <h2>Electricity price, one fake day</h2>
-          <ul className="legend">
-            <li>
-              <span className="sw line" /> Price (EUR/MWh)
-            </li>
-            <li>
-              <span className="sw" style={{ background: `${PLAN_COLOR}33`, borderColor: PLAN_COLOR }} /> Planned run
-            </li>
-            <li>
-              <span
-                className="sw dashed"
-                style={{ background: `${BASE_COLOR}29`, borderColor: BASE_COLOR }}
-              />{" "}
-              Baseline run
-            </li>
-          </ul>
-          <div
-            className="chart"
-            role="img"
-            aria-label={
-              plan
-                ? `Line chart of hourly prices. Planned run ${range(plan.startHour, n)}, baseline run ${range(plan.baselineStartHour, n)}.`
-                : "Line chart of hourly prices."
-            }
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={SERIES} margin={{ top: 16, right: 16, bottom: 28, left: 8 }}>
-                <CartesianGrid stroke="#e5e7eb" vertical={false} />
-                <XAxis
-                  type="number"
-                  dataKey="hour"
-                  domain={[0, 24]}
-                  ticks={[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]}
-                  tickFormatter={hh}
-                  tick={{ fill: "#565e6c", fontSize: 12 }}
-                  label={{ value: "Hour of day", position: "insideBottom", offset: -18, fill: "#565e6c" }}
-                />
-                <YAxis
-                  domain={[0, 200]}
-                  ticks={[0, 50, 100, 150, 200]}
-                  tick={{ fill: "#565e6c", fontSize: 12 }}
-                  label={{ value: "EUR/MWh", angle: -90, position: "insideLeft", fill: "#565e6c" }}
-                />
-                {plan && (
-                  <ReferenceArea
-                    x1={plan.baselineStartHour}
-                    x2={plan.baselineStartHour + n}
-                    fill={BASE_COLOR}
-                    fillOpacity={0.16}
-                    stroke={BASE_COLOR}
-                    strokeDasharray="5 4"
-                    label={{ value: "Baseline", position: "insideBottom", fill: BASE_COLOR, fontSize: 13, fontWeight: 600 }}
-                    ifOverflow="visible"
-                  />
-                )}
-                {plan && (
-                  <ReferenceArea
-                    x1={plan.startHour}
-                    x2={plan.startHour + n}
-                    fill={PLAN_COLOR}
-                    fillOpacity={0.2}
-                    stroke={PLAN_COLOR}
-                    label={{ value: "Planned", position: "insideTop", fill: PLAN_COLOR, fontSize: 13, fontWeight: 600 }}
-                    ifOverflow="visible"
-                  />
-                )}
-                {deadline < 24 && deadline >= 1 && (
-                  <ReferenceLine x={deadline} stroke="#565e6c" strokeDasharray="2 3" label={{ value: "Deadline", position: "top", fill: "#565e6c", fontSize: 12 }} />
-                )}
-                <Tooltip
-                  formatter={(v) => [`${v} EUR/MWh`, "Price"]}
-                  labelFormatter={(h) => {
-                    const start = Math.min(Number(h), 23);
-                    return range(start, 1);
-                  }}
-                />
-                <Line
-                  type="stepAfter"
-                  dataKey="price"
-                  stroke="#1f2937"
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={{ r: 4 }}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
+      {"error" in result && (
+        <p className="error" role="alert">
+          {result.error}
+        </p>
+      )}
+      {"plan" in result && result.report.failed.length > 0 && (
+        <p className="error" role="alert">
+          Plan withheld, pre-flight check failed: {result.report.failed.join(" | ")}
+        </p>
+      )}
 
-        <aside className="card why" aria-live="polite">
-          <h2>Why this plan</h2>
-          {plan ? (
-            <>
-              {explain(plan, loadMw).map((s) => (
-                <p key={s}>{s}</p>
-              ))}
-              <p className="muted">Pre-flight check passed: block is contiguous, meets the deadline, and costs re-add up.</p>
-            </>
-          ) : "problems" in result ? (
-            <p className="error">Plan withheld, pre-flight check failed: {result.problems.join(" ")}</p>
-          ) : (
-            <p className="muted">Enter valid values to see a plan.</p>
-          )}
-        </aside>
-      </div>
+      {plan && ready && (
+        <>
+          <section className="stats" aria-label="Summary">
+            <Stat label="Energy cost" tone={plan.saving >= 0 ? "ok" : undefined}>
+              <strong>{eur(plan.cost)} EUR</strong>
+              <span>today {eur(plan.baselineCost)} EUR, {plan.saving >= 0 ? "saving" : "extra"} {eur(Math.abs(plan.saving))} EUR</span>
+            </Stat>
+            <Stat label="Peak site load" tone="ok">
+              <strong>{plan.peakMw} MW</strong>
+              <span>today {plan.baselinePeakMw} MW{plan.baselinePeakMw > plan.capMw ? `, over the ${plan.capMw} MW cap` : ", within the cap"}</span>
+            </Stat>
+            <Stat label="Pre-flight check" tone="ok">
+              <strong>{ready.report.passed.length} of {ready.report.passed.length} passed</strong>
+              <span>plan is re-checked against the raw prices</span>
+            </Stat>
+          </section>
+
+          <div className="grid">
+            <div className="left">
+              <section className="card" aria-label="Prices and planned runs">
+                <h2>Price and when each machine runs</h2>
+                <ul className="legend">
+                  <li><span className="sw line" /> Price (EUR/MWh)</li>
+                  {plan.machines.map((m, i) => (
+                    <li key={m.name}><span className="sw" style={{ background: COLORS[i] }} /> {m.name}</li>
+                  ))}
+                </ul>
+                <PriceChart plan={plan} />
+              </section>
+              <div className="pair">
+                <section className="card" aria-label="Today's site load">
+                  <h2>Today <span className={`badge ${plan.baselinePeakMw > plan.capMw ? "bad" : "ok"}`}>peak {plan.baselinePeakMw} MW{plan.baselinePeakMw > plan.capMw ? ", over cap" : ", within cap"}</span></h2>
+                  <LoadChart plan={plan} which="today" />
+                </section>
+                <section className="card" aria-label="Planned site load">
+                  <h2>Plan <span className="badge ok">peak {plan.peakMw} MW, within cap</span></h2>
+                  <LoadChart plan={plan} which="plan" />
+                </section>
+              </div>
+            </div>
+            <ExplainPanel plan={plan} report={ready.report} />
+          </div>
+        </>
+      )}
     </main>
   );
 }

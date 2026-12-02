@@ -1,22 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { PRICES } from "./data";
-import { checkPlan } from "./guardrail";
-import { planRun } from "./planner";
+import { DEFAULT_CAP_MW, DEFAULT_MACHINES, PRICES } from "./data";
+import { checkSite } from "./guardrail";
+import { planSite } from "./site";
 
-const plan = planRun(PRICES, 4, 2, 24);
+const plan = planSite(PRICES, DEFAULT_MACHINES, DEFAULT_CAP_MW);
 
-describe("checkPlan", () => {
-  it("passes a real plan", () => {
-    expect(checkPlan(PRICES, plan, 4, 2, 24)).toEqual([]);
+describe("checkSite", () => {
+  it("passes a real plan on all rules", () => {
+    const r = checkSite(PRICES, plan);
+    expect(r.failed).toEqual([]);
+    expect(r.passed).toHaveLength(7);
   });
 
-  it("flags a wrong cost, a plan past the deadline and a worse-than-baseline plan", () => {
-    expect(checkPlan(PRICES, { ...plan, cost: plan.cost + 1, saving: plan.saving - 1 }, 4, 2, 24)).toEqual([
-      "Reported cost does not match the prices.",
-    ]);
-    // Same plan, but the caller says the job had to finish by 12:00.
-    expect(checkPlan(PRICES, plan, 4, 2, 12)).toEqual(["Run finishes after the deadline."]);
-    const worse = { ...plan, startHour: 18, hours: [18, 19, 20, 21], cost: 1202, saving: 938 - 1202 };
-    expect(checkPlan(PRICES, worse, 4, 2, 24)).toContain("Plan is more expensive than the baseline.");
+  it("flags a reported cost that the prices do not support", () => {
+    const r = checkSite(PRICES, { ...plan, cost: plan.cost + 1 });
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0]).toMatch(/^Costs re-add up/);
+  });
+
+  it("flags a cap breach and a missed deadline", () => {
+    // Put the second machine on the first machine's hours: 5 MW against a 4 MW cap.
+    const stacked = { ...plan, hours: [plan.hours[0] ?? [], plan.hours[0] ?? []] };
+    expect(checkSite(PRICES, stacked).failed.some((f) => f.startsWith("Site load"))).toBe(true);
+
+    const tight = { ...plan, machines: plan.machines.map((m) => ({ ...m, deadline: 1 })) };
+    expect(checkSite(PRICES, tight).failed.some((f) => f.startsWith("Every machine finishes"))).toBe(true);
   });
 });
