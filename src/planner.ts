@@ -24,20 +24,30 @@ function blockPriceSum(prices: readonly number[], start: number, len: number): n
 /**
  * Cheapest contiguous block of `runHours` within the day. Ties go to the
  * earliest start, except that a tie with the baseline keeps the baseline. Cost = sum(price * loadMw) over the run hours (1 h steps).
- * The baseline starts at BASELINE_START, shifted earlier if it would pass midnight.
+ * The run must finish by `deadlineHour` (default: end of day). The baseline starts at
+ * BASELINE_START, shifted earlier if it would miss the deadline.
  */
-export function planRun(prices: readonly number[], runHours: number, loadMw: number): Plan {
+export function planRun(
+  prices: readonly number[],
+  runHours: number,
+  loadMw: number,
+  deadlineHour = prices.length,
+): Plan {
   if (!Number.isInteger(runHours) || runHours < 1 || runHours > 24) {
     throw new RangeError("Run hours must be a whole number from 1 to 24.");
   }
   if (!Number.isFinite(loadMw) || loadMw < 0) {
     throw new RangeError("Load must be a number of 0 MW or more.");
   }
-  if (prices.length < runHours) {
-    throw new RangeError("Not enough price hours for this run.");
+  if (!Number.isInteger(deadlineHour) || deadlineHour < 1 || deadlineHour > prices.length) {
+    throw new RangeError("Finish-by hour must be a whole number from 1 to 24.");
+  }
+  if (deadlineHour < runHours) {
+    throw new RangeError("The run does not fit before the finish-by hour.");
   }
 
-  const lastStart = prices.length - runHours;
+  // Latest start that still finishes by the deadline.
+  const lastStart = deadlineHour - runHours;
   let startHour = 0;
   let best = blockPriceSum(prices, 0, runHours);
   for (let s = 1; s <= lastStart; s++) {

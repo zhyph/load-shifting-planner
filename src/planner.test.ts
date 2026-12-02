@@ -42,6 +42,15 @@ describe("planRun", () => {
     }
   });
 
+  it("respects the finish-by deadline", () => {
+    // Unconstrained best 4h block is 12:00-16:00; finishing by 12:00 forces an earlier one.
+    const plan = planRun(PRICES, 4, 2, 12);
+    expect(plan.startHour + plan.hours.length).toBeLessThanOrEqual(12);
+    expect(plan.startHour).toBe(1);
+    expect(plan.cost).toBeGreaterThan(planRun(PRICES, 4, 2).cost);
+    expect(() => planRun(PRICES, 4, 2, 3)).toThrow(RangeError);
+  });
+
   it("throws on run hours outside 1..24 or not whole", () => {
     for (const bad of [0, -1, 25, 2.5, Number.NaN]) {
       expect(() => planRun(PRICES, bad, 2)).toThrow(RangeError);

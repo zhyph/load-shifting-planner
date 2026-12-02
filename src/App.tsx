@@ -4,12 +4,14 @@ import {
   Line,
   LineChart,
   ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { DEFAULT_LOAD_MW, DEFAULT_RUN_HOURS, PRICES } from "./data";
+import { checkPlan } from "./guardrail";
 import { type Plan, planRun } from "./planner";
 
 const PLAN_COLOR = "#0b7a75";
@@ -22,6 +24,8 @@ const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const range = (start: number, len: number) => `${hh(start)}-${hh(start + len)}`;
 const eur = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
 const avg = new Intl.NumberFormat("en", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+type Result = { plan: Plan; problems: string[] } | { error: string };
 
 function parse(raw: string): number {
   return raw.trim() === "" ? Number.NaN : Number(raw);
@@ -49,17 +53,20 @@ function explain(plan: Plan, loadMw: number): string[] {
 export default function App() {
   const [runRaw, setRunRaw] = useState(String(DEFAULT_RUN_HOURS));
   const [loadRaw, setLoadRaw] = useState(String(DEFAULT_LOAD_MW));
+  const [deadlineRaw, setDeadlineRaw] = useState("24");
   const runHours = parse(runRaw);
   const loadMw = parse(loadRaw);
+  const deadline = parse(deadlineRaw);
 
-  const result = useMemo(() => {
+  const result = useMemo((): Result => {
     try {
-      return { plan: planRun(PRICES, runHours, loadMw) };
+      const plan = planRun(PRICES, runHours, loadMw, deadline);
+      return { plan, problems: checkPlan(PRICES, plan, runHours, loadMw, deadline) };
     } catch (e) {
       return { error: e instanceof Error ? e.message : "Invalid input." };
     }
-  }, [runHours, loadMw]);
-  const plan = "plan" in result ? result.plan : undefined;
+  }, [runHours, loadMw, deadline]);
+  const plan = "plan" in result && result.problems.length === 0 ? result.plan : undefined;
   const n = plan?.hours.length ?? 0;
 
   return (
@@ -92,6 +99,19 @@ export default function App() {
             step={0.5}
             value={loadRaw}
             onChange={(e) => setLoadRaw(e.target.value)}
+            aria-invalid={"error" in result}
+          />
+        </label>
+        <label>
+          Finish by (hour)
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={24}
+            step={1}
+            value={deadlineRaw}
+            onChange={(e) => setDeadlineRaw(e.target.value)}
             aria-invalid={"error" in result}
           />
         </label>
@@ -170,6 +190,9 @@ export default function App() {
                     ifOverflow="visible"
                   />
                 )}
+                {deadline < 24 && deadline >= 1 && (
+                  <ReferenceLine x={deadline} stroke="#565e6c" strokeDasharray="2 3" label={{ value: "Deadline", position: "top", fill: "#565e6c", fontSize: 12 }} />
+                )}
                 <Tooltip
                   formatter={(v) => [`${v} EUR/MWh`, "Price"]}
                   labelFormatter={(h) => {
@@ -194,7 +217,14 @@ export default function App() {
         <aside className="card why" aria-live="polite">
           <h2>Why this plan</h2>
           {plan ? (
-            explain(plan, loadMw).map((s) => <p key={s}>{s}</p>)
+            <>
+              {explain(plan, loadMw).map((s) => (
+                <p key={s}>{s}</p>
+              ))}
+              <p className="muted">Pre-flight check passed: block is contiguous, meets the deadline, and costs re-add up.</p>
+            </>
+          ) : "problems" in result ? (
+            <p className="error">Plan withheld, pre-flight check failed: {result.problems.join(" ")}</p>
           ) : (
             <p className="muted">Enter valid values to see a plan.</p>
           )}
